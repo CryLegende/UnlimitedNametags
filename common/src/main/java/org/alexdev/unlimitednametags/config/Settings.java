@@ -210,6 +210,12 @@ public class Settings {
 
         @Comment("Settings applied when throughWallMode is set to OBSCURED or HIDE.")
         private ThroughWallSettings throughWallSettings = new ThroughWallSettings();
+
+        @Comment({
+                "Worlds (exact names) where nametags never show through walls when throughWallMode is OBSCURED:",
+                "blocks hide them like any other entity (the client's own depth test, no ray cast)."
+        })
+        private List<String> hiddenThroughWallsWorlds = new ArrayList<>();
     }
 
     @Configuration

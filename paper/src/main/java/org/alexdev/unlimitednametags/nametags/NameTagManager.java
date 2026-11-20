@@ -357,6 +357,11 @@ public class NameTagManager implements UntNametagManagerPaper {
      */
     @NotNull
     private Predicate<UUID> obscuredViewerTest(@NotNull Player owner, final double maxSq) {
+        // Worlds where walls hide nametags: never "obscured", so every viewer gets the opaque, depth-tested text.
+        if (plugin.getConfigManager().getSettings().getVisibility().getHiddenThroughWallsWorlds()
+                .contains(owner.getWorld().getName())) {
+            return viewerId -> false;
+        }
         final Map<UUID, Boolean> memo = new HashMap<>();
         final Location ownerLocation = owner.getLocation();
         return viewerId -> memo.computeIfAbsent(viewerId, id -> {
