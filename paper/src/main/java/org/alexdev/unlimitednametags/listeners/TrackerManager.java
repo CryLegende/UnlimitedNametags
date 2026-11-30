@@ -68,8 +68,6 @@ public class TrackerManager {
     public void handleAdd(@NotNull Player player, @NotNull Player target) {
         if (player.hasMetadata("NPC") || target.hasMetadata("NPC"))
             return;
-        if (target.hasPotionEffect(org.bukkit.potion.PotionEffectType.INVISIBILITY))
-            return;
 
         if (trackedPlayers.containsEntry(player.getUniqueId(), target.getUniqueId())) {
             return;
@@ -77,6 +75,13 @@ public class TrackerManager {
 
         trackedPlayers.put(player.getUniqueId(), target.getUniqueId());
         trackedBy.put(target.getUniqueId(), player.getUniqueId());
+
+        // An invisible target is still remembered as tracked: when the effect ends, showToTrackedPlayers shows the
+        // nametag to every viewer at once, including those who started tracking him while he was invisible. Before,
+        // they waited for the next teleport resync that found him visible (5, 25, 85, 185 ticks after his last
+        // teleport): a player respawned invisible for 2 s got his nametag back 2.25 s after the effect ended.
+        if (target.hasPotionEffect(org.bukkit.potion.PotionEffectType.INVISIBILITY))
+            return;
 
         plugin.getNametagManager().updateDisplay(player, target);
     }

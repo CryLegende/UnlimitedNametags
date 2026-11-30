@@ -187,6 +187,12 @@ public class PlayerListener implements PackSendHandler {
             }
 
             plugin.getTaskScheduler().runTaskLaterAsynchronously(() -> {
+                // He may have died, turned spectator or become invisible again during these 3 ticks: those paths show
+                // the nametag themselves when it is due (respawn, leaving spectator, next REMOVED).
+                if (!player.isOnline() || player.isDead() || player.getGameMode() == GameMode.SPECTATOR
+                        || player.hasPotionEffect(PotionEffectType.INVISIBILITY)) {
+                    return;
+                }
                 plugin.getNametagManager().unblockPlayer(player);
                 plugin.getNametagManager().showToTrackedPlayers(player);
             }, 3);

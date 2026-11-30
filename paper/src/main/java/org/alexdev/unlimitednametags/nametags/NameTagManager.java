@@ -1830,6 +1830,11 @@ public class NameTagManager implements UntNametagManagerPaper {
                 return;
             }
 
+            // An invisible (or spectator) owner stays tracked but keeps his nametag hidden until he is unblocked.
+            if (blocked.contains(owner.getUniqueId()) || owner.hasPotionEffect(PotionEffectType.INVISIBILITY)) {
+                return;
+            }
+
             display.getBlocked().remove(player.getUniqueId());
 
             row.hideFromPlayerSilently(player);
