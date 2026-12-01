@@ -68,6 +68,7 @@ public class NameTagManager implements UntNametagManagerPaper {
     private final Map<UUID, AtomicInteger> pendingRowCreations;
     private final Set<UUID> blocked;
     private final Set<UUID> hideNametags;
+    private static final String LEGACY_SHOW_OWN_PERMISSION = "unt.showownnametag";
     /** Players who hide their own nametag from themselves (inverse of show-own-to-self preference). */
     private final Set<UUID> hideOwnFromSelf;
     /** Owners who hide their nametag from all other viewers. */
@@ -533,6 +534,32 @@ public class NameTagManager implements UntNametagManagerPaper {
             }
         }
         refresh(player, true);
+    }
+
+    /**
+     * One-time move of the old "hide my own nametag" switch (permission {@code unt.showownnametag} set to false,
+     * e.g. from a menu running {@code lp user <name> permission set unt.showownnametag false}) to the own-nametag
+     * preference stored in the player's PDC. The node is then removed with LuckPerms, so the preference is the only
+     * switch left. Call at join, before {@link #syncPlayerPreferenceSetsFromPdc(Player)}, on the player's thread.
+     * Does nothing without LuckPerms (the node could not be removed, and the preference would be forced off at
+     * every join).
+     */
+    public void migrateLegacyShowOwnPermission(@NotNull Player player) {
+        if (!plugin.getConfigManager().getSettings().getVisibility().isMigrateShowOwnPermission()) {
+            return;
+        }
+        if (!plugin.getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
+            return;
+        }
+        if (!player.isPermissionSet(LEGACY_SHOW_OWN_PERMISSION) || player.hasPermission(LEGACY_SHOW_OWN_PERMISSION)) {
+            return;
+        }
+        playerPreferences.writeShowOwnSelf(player, false);
+        plugin.getLogger().info("Migrated " + player.getName() + " (" + player.getUniqueId() + "): permission "
+                + LEGACY_SHOW_OWN_PERMISSION + " false -> showown preference false, removing the LuckPerms node");
+        final String command = "lp user " + player.getUniqueId() + " permission unset " + LEGACY_SHOW_OWN_PERMISSION;
+        plugin.getTaskScheduler().runTask(
+                () -> plugin.getServer().dispatchCommand(plugin.getServer().getConsoleSender(), command));
     }
 
     public void syncPlayerPreferenceSetsFromPdc(@NotNull Player player) {

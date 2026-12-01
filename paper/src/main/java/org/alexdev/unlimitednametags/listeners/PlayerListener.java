@@ -105,6 +105,7 @@ public class PlayerListener implements PackSendHandler {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onJoinSyncPreferences(@NotNull PlayerJoinEvent event) {
         final Player player = event.getPlayer();
+        plugin.getNametagManager().migrateLegacyShowOwnPermission(player);
         plugin.getNametagManager().syncPlayerPreferenceSetsFromPdc(player);
         plugin.getNametagManager().syncPlayerOverridesFromPdc(player);
         plugin.getTaskScheduler().runTaskLater(() -> {

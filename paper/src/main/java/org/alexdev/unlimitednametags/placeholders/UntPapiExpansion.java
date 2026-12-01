@@ -6,6 +6,7 @@ import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 public class UntPapiExpansion extends PlaceholderExpansion {
@@ -39,17 +40,17 @@ public class UntPapiExpansion extends PlaceholderExpansion {
 
     @Override
     public @Nullable String onPlaceholderRequest(Player player, @NotNull String params) {
-        return switch (params) {
+        return switch (params.toLowerCase(Locale.ROOT)) {
             case "phase-mm" -> plugin.getPlaceholderManager().getFormattedPhases(PlaceholderManager.PHASE_MM_KEY);
             case "phase-md" -> plugin.getPlaceholderManager().getFormattedPhases(PlaceholderManager.PHASE_MD_KEY);
             case "phase-mm-g" -> plugin.getPlaceholderManager().getFormattedPhases(PlaceholderManager.PHASE_MM_G_KEY);
             case "-phase-mm" -> plugin.getPlaceholderManager().getFormattedPhases(PlaceholderManager.NEG_PHASE_MM_KEY);
             case "-phase-md" -> plugin.getPlaceholderManager().getFormattedPhases(PlaceholderManager.NEG_PHASE_MD_KEY);
-            case "see_others", "pref_see_others" -> boolPref(player, () ->
+            case "see_others", "pref_see_others", "seeothers" -> boolPref(player, () ->
                     !plugin.getNametagManager().isHiddenOtherNametags(player));
-            case "show_own_self", "pref_show_own_self" -> boolPref(player,
+            case "show_own_self", "pref_show_own_self", "showown" -> boolPref(player,
                     () -> plugin.getNametagManager().isShowingOwnNametagToSelf(player));
-            case "show_own_to_others", "pref_show_own_to_others" -> boolPref(player,
+            case "show_own_to_others", "pref_show_own_to_others", "showothers" -> boolPref(player,
                     () -> plugin.getNametagManager().isShowingOwnNametagToOthers(player));
             case "effective_show_own" -> boolPref(player,
                     () -> plugin.getNametagManager().isEffectiveShowOwnNametag(player));
@@ -58,6 +59,9 @@ public class UntPapiExpansion extends PlaceholderExpansion {
     }
 
     /**
+     * Reads the in-memory preference sets only (concurrent sets filled from the PDC at join), never the Bukkit
+     * API, so PlaceholderAPI may parse this from any thread.
+     *
      * @return {@code "true"} or {@code "false"}, or empty string when no player context
      */
     private static @NotNull String boolPref(@Nullable Player player, @NotNull BooleanSupplier valueIfPlayer) {
@@ -68,8 +72,8 @@ public class UntPapiExpansion extends PlaceholderExpansion {
     }
 
     // Placeholders (boolean as "true"/"false" strings):
-    // %unt_see_others% / %unt_pref_see_others% — player sees other players' nametags (not "hide others").
-    // %unt_show_own_self% / %unt_pref_show_own_self% — preference to show own nametag to self (PDC + runtime).
-    // %unt_show_own_to_others% / %unt_pref_show_own_to_others% — preference to show own nametag to other viewers.
+    // %unt_seeothers% = %unt_see_others% / %unt_pref_see_others% — player sees other players' nametags (not "hide others").
+    // %unt_showown% = %unt_show_own_self% / %unt_pref_show_own_self% — preference to show own nametag to self (PDC + runtime).
+    // %unt_showothers% = %unt_show_own_to_others% / %unt_pref_show_own_to_others% — preference to show own nametag to other viewers.
     // %unt_effective_show_own% — whether own nametag is actually shown above the player (global + prefs).
 }

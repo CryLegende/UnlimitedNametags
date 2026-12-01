@@ -216,6 +216,14 @@ public class Settings {
                 "blocks hide them like any other entity (the client's own depth test, no ray cast)."
         })
         private List<String> hiddenThroughWallsWorlds = new ArrayList<>();
+
+        @Comment({
+                "Players whose LuckPerms (or any permission plugin) sets unt.showownnametag to false are moved to the",
+                "own-nametag preference (/unt preferences showown false) when they join, and that permission node is",
+                "removed with 'lp user <uuid> permission unset unt.showownnametag' (needs LuckPerms).",
+                "Missing key = true."
+        })
+        private boolean migrateShowOwnPermission = true;
     }
 
     @Configuration
