@@ -145,6 +145,11 @@ public class NameTagManager implements UntNametagManagerPaper {
     private void startTask() {
         tasks.forEach(MyScheduledTask::cancel);
         tasks.clear();
+        // SkyHand: the refresh sweep counter below starts again at 0 on every start (/unt reload). Ticks recorded by the
+        // previous refresh task would sit in the future of the new counter and the distance culling would skip every
+        // owner until the counter caught up with them: after a reload, nametags froze as long as the server had run
+        // since the previous start. Forgetting them makes every owner refresh on the first sweep, as at boot.
+        lastDistanceRefreshTicks.clear();
 
         final MyScheduledTask displayAnimations = plugin.getTaskScheduler().runTaskTimerAsynchronously(
                 () -> {
