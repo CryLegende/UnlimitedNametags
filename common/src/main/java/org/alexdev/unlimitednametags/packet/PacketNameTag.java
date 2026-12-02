@@ -757,6 +757,10 @@ public abstract class PacketNameTag implements AnimationPoseTarget, NametagPasse
                 final WrapperEntity entity = resolveEntity(user);
                 if (entity != null) {
                     applyOwnerData(entity);
+                    final TextNametagSupport text = textNametag();
+                    if (text != null) {
+                        text.forgetSentText(viewerId);
+                    }
                 }
             }
         }

@@ -50,7 +50,10 @@ public final class SettingsYamlMigrator {
         }
 
         int declared = parseDeclaredVersion(root);
+        // "changed": existing content was rewritten or dropped, so the file is backed up first. "added": only new keys
+        // were written (schema steps that just add defaults), nothing is lost, no backup copy is left behind.
         boolean changed = false;
+        boolean added = false;
         final boolean legacy = hasLegacyFlatNameTags(root);
         final boolean stringLineDisplayGroups = hasStringLineDisplayGroups(root);
         final int from;
@@ -84,6 +87,7 @@ public final class SettingsYamlMigrator {
                 case 4 -> changed |= migrateV4ToV5(root, log);
                 case 5 -> changed |= migrateV5ToV6(root, log);
                 case 6 -> changed |= migrateV6ToV7(root, log);
+                case 7 -> added |= migrateV7ToV8(root, log);
                 default -> throw new IllegalStateException("Missing settings migrator from v" + v + " to v" + (v + 1));
             }
         }
@@ -94,20 +98,22 @@ public final class SettingsYamlMigrator {
         final int currentInFile = currentDeclared instanceof Number n ? n.intValue() : 0;
         if (currentInFile != SettingsConfigVersion.CURRENT) {
             root.put("configVersion", SettingsConfigVersion.CURRENT);
-            changed = true;
+            added = true;
         }
 
-        if (!changed) {
+        if (!changed && !added) {
             return;
         }
 
-        final Path pluginDir = Objects.requireNonNull(settingsPath.getParent(), "settings path has no parent");
-        final Path backupDir = pluginDir.resolve(MIGRATION_BACKUP_DIR);
-        Files.createDirectories(backupDir);
-        final String backupName = settingsPath.getFileName().toString() + ".backup-" + Instant.now().getEpochSecond() + ".yml";
-        final Path backup = backupDir.resolve(backupName);
-        Files.copy(settingsPath, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        log.info("Backed up settings.yml to " + MIGRATION_BACKUP_DIR + "/" + backup.getFileName());
+        if (changed) {
+            final Path pluginDir = Objects.requireNonNull(settingsPath.getParent(), "settings path has no parent");
+            final Path backupDir = pluginDir.resolve(MIGRATION_BACKUP_DIR);
+            Files.createDirectories(backupDir);
+            final String backupName = settingsPath.getFileName().toString() + ".backup-" + Instant.now().getEpochSecond() + ".yml";
+            final Path backup = backupDir.resolve(backupName);
+            Files.copy(settingsPath, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log.info("Backed up settings.yml to " + MIGRATION_BACKUP_DIR + "/" + backup.getFileName());
+        }
 
         dumpYaml(root, settingsPath);
         log.info("Wrote settings.yml (configVersion " + SettingsConfigVersion.CURRENT + "; migration and/or YAML normalization).");
@@ -759,6 +765,26 @@ public final class SettingsYamlMigrator {
         culling.put("curve", 2.0);
         performance.put("distanceRefreshCulling", culling);
         log.info("Added distance refresh culling settings (v7).");
+        return true;
+    }
+
+    /**
+     * v8: {@code performance.animationLod} (animation level of detail), disabled by default. Only adds missing keys.
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean migrateV7ToV8(Map<String, Object> root, Logger log) {
+        final Map<String, Object> performance = (Map<String, Object>) root.computeIfAbsent("performance",
+                ignored -> new LinkedHashMap<>());
+        if (performance.containsKey("animationLod")) {
+            return false;
+        }
+        final Map<String, Object> lod = new LinkedHashMap<>();
+        lod.put("enabled", false);
+        lod.put("distance", 16.0);
+        lod.put("hysteresis", 2.0);
+        lod.put("stillPlaceholders", new LinkedHashMap<String, Object>());
+        performance.put("animationLod", lod);
+        log.info("Added animation level of detail settings, disabled (v8).");
         return true;
     }
 

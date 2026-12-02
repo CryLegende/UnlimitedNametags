@@ -9,9 +9,10 @@ public final class SettingsConfigVersion {
     }
 
     /**
-     * Latest schema: version 7 introduces distance refresh culling settings.
+     * Latest schema: version 8 introduces the animation level of detail settings
+     * ({@code performance.animationLod}); version 7 introduced distance refresh culling.
      */
-    public static final int CURRENT = 7;
+    public static final int CURRENT = 8;
 
     /**
      * {@code displayGroups} with {@link Settings.DisplayGroup}, structured {@code lines} as {@code {text, when?}} objects.

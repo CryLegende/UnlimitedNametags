@@ -9,6 +9,7 @@ import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.TextReplacementConfig;
 import org.alexdev.unlimitednametags.UnlimitedNameTags;
 import org.alexdev.unlimitednametags.config.Advanced;
+import org.alexdev.unlimitednametags.config.AnimationLod;
 import org.alexdev.unlimitednametags.config.Formatter;
 import org.alexdev.unlimitednametags.config.Settings;
 import org.alexdev.unlimitednametags.hook.HelmetDebugContext;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -71,6 +73,10 @@ public class PlaceholderManager {
     private Map<String, Long> perPlaceholderTtlMs;
     private final Map<String, String> formattedPhaseValues;
     private final Map<String, Map<String, String>> placeholdersReplacements;
+    /** Animation LOD: still equivalents of animated placeholders, compiled at every reload. */
+    private volatile AnimationLod.StillPlaceholders stillPlaceholders = AnimationLod.StillPlaceholders.EMPTY;
+    /** Animation LOD: a placeholder replacement from the config carries a phase token, so any line may animate. */
+    private volatile boolean replacementsMayAnimate;
 
     public PlaceholderManager(@NotNull UnlimitedNameTags plugin) {
         this.plugin = plugin;
@@ -97,6 +103,47 @@ public class PlaceholderManager {
                 cachedPlaceholders.put(p.getUniqueId(), buildExpiringMap()));
         reloadPlaceholdersReplacements();
         reloadPerPlaceholderTtls();
+        reloadAnimationLod();
+    }
+
+    private void reloadAnimationLod() {
+        final Settings settings = plugin.getConfigManager().getSettings();
+        this.stillPlaceholders = AnimationLod.StillPlaceholders.compile(
+                settings.getPerformance().getAnimationLod().getStillPlaceholders());
+        boolean phaseInReplacement = false;
+        for (final Map<String, String> byValue : placeholdersReplacements.values()) {
+            for (final String replacement : byValue.values()) {
+                if (containsPhaseToken(replacement)) {
+                    phaseInReplacement = true;
+                }
+            }
+        }
+        this.replacementsMayAnimate = phaseInReplacement;
+    }
+
+    private static boolean containsPhaseToken(@Nullable String text) {
+        return text != null && (text.contains("#phase-") || text.contains("#-phase-"));
+    }
+
+    /**
+     * Whether a display group can change from one refresh to the next only because of an animation: a
+     * {@code #phase-...#} token or a placeholder that has a still equivalent in
+     * {@code performance.animationLod.stillPlaceholders}. Rows that cannot animate send the same text to every viewer.
+     */
+    public boolean mayAnimate(@NotNull Settings.DisplayGroup group) {
+        if (replacementsMayAnimate) {
+            return true;
+        }
+        for (final Settings.NametagLine line : group.lines()) {
+            if (mayAnimate(line.text())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean mayAnimate(@NotNull String text) {
+        return containsPhaseToken(text) || stillPlaceholders.matches(text);
     }
 
     private ExpiringMap<String, String> buildExpiringMap() {
@@ -188,17 +235,31 @@ public class PlaceholderManager {
     @NotNull
     public CompletableFuture<Map<Player, Component>> applyPlaceholders(@NotNull Player player, @NotNull Settings.DisplayGroup group,
                                                                        @NotNull List<Player> relationalPlayers) {
+        return applyPlaceholders(player, group, relationalPlayers, Set.of());
+    }
+
+    /**
+     * Same as {@link #applyPlaceholders(Player, Settings.DisplayGroup, List)}; the viewers in {@code stillViewers}
+     * (animation level of detail) get the still version of the text: phase tokens frozen and animated placeholders
+     * replaced by their still equivalents. Every other viewer, the owner included, gets the animated text.
+     */
+    @NotNull
+    public CompletableFuture<Map<Player, Component>> applyPlaceholders(@NotNull Player player, @NotNull Settings.DisplayGroup group,
+                                                                       @NotNull List<Player> relationalPlayers,
+                                                                       @NotNull Set<UUID> stillViewers) {
         if (requiresRelationalEvaluation(group)) {
             return CompletableFuture.supplyAsync(() -> {
                 final Map<Player, Component> result = Maps.newHashMapWithExpectedSize(relationalPlayers.size());
                 for (Player viewer : relationalPlayers) {
                     final List<String> strings = collectActiveLineTexts(player, viewer, group);
-                    result.put(viewer, buildComponentForViewer(player, viewer, strings));
+                    result.put(viewer, buildComponentForViewer(player, viewer, strings,
+                            stillViewers.contains(viewer.getUniqueId())));
                 }
                 return result;
             }, executorService);
         }
-        return getCheckedLines(player, group).thenApplyAsync(strings -> createComponent(player, strings, relationalPlayers), executorService);
+        return getCheckedLines(player, group).thenApplyAsync(
+                strings -> createComponent(player, strings, relationalPlayers, stillViewers), executorService);
     }
 
     /**
@@ -260,23 +321,24 @@ public class PlaceholderManager {
     }
 
     @NotNull
-    private Component buildComponentForViewer(@NotNull Player owner, @NotNull Player viewer, @NotNull List<String> strings) {
+    private Component buildComponentForViewer(@NotNull Player owner, @NotNull Player viewer, @NotNull List<String> strings,
+                                              final boolean still) {
         final Settings settings = plugin.getConfigManager().getSettings();
         final boolean removeEmptyLines = settings.getBehavior().isRemoveEmptyLines();
 
         final List<String> baseStrings = papiManager.isPapiEnabled() ?
                 strings.stream()
-                        .map(s -> replacePlaceholders(s, owner, null))
+                        .map(s -> replacePlaceholders(s, owner, null, still))
                         .toList()
                 : strings;
 
         final List<Component> baseComponents = baseStrings.stream()
-                .map(this::formatPhases)
+                .map(line -> formatPhases(line, still))
                 .map(line -> format(line, owner))
                 .toList();
 
         final List<Component> processedLines = baseComponents.stream()
-                .map(component -> resolveRelationalPlaceholdersInComponent(component, owner, viewer))
+                .map(component -> resolveRelationalPlaceholdersInComponent(component, owner, viewer, still))
                 .filter(c -> !removeEmptyLines || !c.equals(Component.empty()))
                 .toList();
 
@@ -284,7 +346,8 @@ public class PlaceholderManager {
     }
 
     @NotNull
-    private Component resolveRelationalPlaceholdersInComponent(@NotNull Component component, @NotNull Player owner, @NotNull Player viewer) {
+    private Component resolveRelationalPlaceholdersInComponent(@NotNull Component component, @NotNull Player owner, @NotNull Player viewer,
+                                                               final boolean still) {
         if (!papiManager.isPapiEnabled()) {
             return component;
         }
@@ -296,7 +359,7 @@ public class PlaceholderManager {
                     final String customReplacement = getReplacement(placeholder, resolved);
                     final String replacementText = customReplacement == null
                             ? resolved
-                            : resolveCustomReplacement(customReplacement, owner, viewer);
+                            : resolveCustomReplacement(customReplacement, owner, viewer, still);
                     return format(replacementText, owner);
                 })
                 .build());
@@ -308,7 +371,8 @@ public class PlaceholderManager {
     }
 
     @NotNull
-    private Map<Player, Component> createComponent(@NotNull Player player, @NotNull List<String> strings, @NotNull List<Player> relationalPlayers) {
+    private Map<Player, Component> createComponent(@NotNull Player player, @NotNull List<String> strings,
+                                                   @NotNull List<Player> relationalPlayers, @NotNull Set<UUID> stillViewers) {
         // Issue #49: helmet height compensation used to be done by prepending empty newlines to the text component,
         // which stretched the text-display background. The vertical offset is now applied via PacketNameTag#setHelmetExtraOffset
         // in NameTagManager, so the component only carries the real text here.
@@ -316,42 +380,69 @@ public class PlaceholderManager {
         final boolean removeEmptyLines = settings.getBehavior().isRemoveEmptyLines();
         final boolean enableRelationalPlaceholders = settings.getPerformance().isEnableRelationalPlaceholders();
 
-        final List<String> baseStrings = papiManager.isPapiEnabled() ?
-                strings.stream()
-                        .map(s -> replacePlaceholders(s, player, null))
-                        .toList()
-                : strings;
+        // Animation LOD: the still copy is built once here and shared by every far viewer, and only when a far viewer
+        // is listed and the text can animate at all (otherwise the still copy would be the animated one).
+        final boolean buildStill = !stillViewers.isEmpty()
+                && relationalPlayers.stream().anyMatch(p -> stillViewers.contains(p.getUniqueId()))
+                && (replacementsMayAnimate || strings.stream().anyMatch(this::mayAnimate));
 
-        final List<Component> baseComponents = baseStrings.stream()
-                .map(this::formatPhases)
-                .map(line -> format(line, player))
-                .toList();
+        final List<String> baseStrings = expandLines(strings, player, false);
+        final List<Component> baseComponents = toComponents(baseStrings, player, false);
+        final List<String> stillStrings = buildStill ? expandLines(strings, player, true) : baseStrings;
+        final List<Component> stillComponents = buildStill ? toComponents(stillStrings, player, true) : baseComponents;
 
         // Per-viewer pass only when a line really holds a %rel_...% placeholder: otherwise every viewer gets the same
         // component, and walking each line's component tree once per viewer on every refresh was pure waste.
-        if (enableRelationalPlaceholders && baseStrings.stream().anyMatch(line -> RELATIONAL_PATTERN.matcher(line).find())) {
+        if (enableRelationalPlaceholders && (hasRelationalPlaceholder(baseStrings)
+                || (buildStill && hasRelationalPlaceholder(stillStrings)))) {
             final Map<Player, Component> result = Maps.newHashMapWithExpectedSize(relationalPlayers.size());
             for (Player viewer : relationalPlayers) {
-                final List<Component> processedLines = baseComponents.stream()
-                        .map(component -> resolveRelationalPlaceholdersInComponent(component, player, viewer))
+                final boolean still = buildStill && stillViewers.contains(viewer.getUniqueId());
+                final List<Component> processedLines = (still ? stillComponents : baseComponents).stream()
+                        .map(component -> resolveRelationalPlaceholdersInComponent(component, player, viewer, still))
                         .filter(c -> !removeEmptyLines || !c.equals(Component.empty()))
                         .toList();
                 result.put(viewer, joinLines(processedLines));
             }
             return result;
         } else {
-            final List<Component> processedLines = baseComponents.stream()
-                    .filter(c -> !removeEmptyLines || !c.equals(Component.empty()))
-                    .toList();
-
-            final Component finalComponent = joinLines(processedLines);
+            final Component finalComponent = joinNonEmpty(baseComponents, removeEmptyLines);
+            final Component finalStill = buildStill ? joinNonEmpty(stillComponents, removeEmptyLines) : finalComponent;
 
             final Map<Player, Component> result = Maps.newHashMapWithExpectedSize(relationalPlayers.size());
             for (Player viewer : relationalPlayers) {
-                result.put(viewer, finalComponent);
+                result.put(viewer, buildStill && stillViewers.contains(viewer.getUniqueId()) ? finalStill : finalComponent);
             }
             return result;
         }
+    }
+
+    @NotNull
+    private List<String> expandLines(@NotNull List<String> strings, @NotNull Player player, final boolean still) {
+        return papiManager.isPapiEnabled() ?
+                strings.stream()
+                        .map(s -> replacePlaceholders(s, player, null, still))
+                        .toList()
+                : strings;
+    }
+
+    @NotNull
+    private List<Component> toComponents(@NotNull List<String> baseStrings, @NotNull Player player, final boolean still) {
+        return baseStrings.stream()
+                .map(line -> formatPhases(line, still))
+                .map(line -> format(line, player))
+                .toList();
+    }
+
+    private static boolean hasRelationalPlaceholder(@NotNull List<String> lines) {
+        return lines.stream().anyMatch(line -> RELATIONAL_PATTERN.matcher(line).find());
+    }
+
+    @NotNull
+    private Component joinNonEmpty(@NotNull List<Component> components, final boolean removeEmptyLines) {
+        return joinLines(components.stream()
+                .filter(c -> !removeEmptyLines || !c.equals(Component.empty()))
+                .toList());
     }
 
     /**
@@ -456,10 +547,22 @@ public class PlaceholderManager {
         return Component.join(JOIN_CONFIGURATION, lines);
     }
 
+    /**
+     * Replaces the {@code #phase-...#} tokens. {@code still}: every token takes {@link AnimationLod#STILL_PHASE}, so the
+     * text does not change from one refresh to the next.
+     */
     @NotNull
-    private String formatPhases(@NotNull String value) {
+    private String formatPhases(@NotNull String value, final boolean still) {
         if (value.indexOf('#') == -1) {
             return value;
+        }
+        if (still) {
+            return value.replace("#phase-mm-g#", AnimationLod.STILL_PHASE)
+                    .replace("#-phase-mm-g#", AnimationLod.STILL_PHASE)
+                    .replace("#phase-md#", AnimationLod.STILL_PHASE)
+                    .replace("#phase-mm#", AnimationLod.STILL_PHASE)
+                    .replace("#-phase-md#", AnimationLod.STILL_PHASE)
+                    .replace("#-phase-mm#", AnimationLod.STILL_PHASE);
         }
 
         String result = value.replace("#phase-mm-g#", formattedPhaseValues.getOrDefault(PHASE_MM_G_KEY, "0"));
@@ -524,6 +627,16 @@ public class PlaceholderManager {
 
     @NotNull
     private String replacePlaceholders(@NotNull String string, @NotNull Player player, @Nullable Player viewer) {
+        return replacePlaceholders(string, player, viewer, false);
+    }
+
+    /**
+     * {@code still}: animated placeholders are first swapped for their still equivalents (animation LOD).
+     */
+    @NotNull
+    private String replacePlaceholders(@NotNull String raw, @NotNull Player player, @Nullable Player viewer,
+                                       final boolean still) {
+        final String string = still ? stillPlaceholders.apply(raw) : raw;
         if (!containsAnyPlaceholders(string)) {
             return string;
         }
@@ -556,8 +669,9 @@ public class PlaceholderManager {
 
 
     @NotNull
-    private String resolveCustomReplacement(@NotNull String replacement, @NotNull Player owner, @Nullable Player viewer) {
-        String result = formatPhases(replacement);
+    private String resolveCustomReplacement(@NotNull String replacement, @NotNull Player owner, @Nullable Player viewer,
+                                            final boolean still) {
+        String result = formatPhases(replacement, still);
         if (!papiManager.isPapiEnabled() || !containsAnyPlaceholders(result)) {
             return result;
         }

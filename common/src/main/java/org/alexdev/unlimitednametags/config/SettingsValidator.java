@@ -48,6 +48,19 @@ public final class SettingsValidator {
       save = true;
     }
 
+    final Settings.AnimationLod lod = settings.getPerformance().getAnimationLod();
+    if (lod.getDistance() <= 0.0) {
+      warning.accept("performance.animationLod.distance must be > 0; resetting to 16.");
+      lod.setDistance(16.0);
+      save = true;
+    }
+    if (lod.getHysteresis() < 0.0 || lod.getHysteresis() >= lod.getDistance()) {
+      final double fixed = Math.min(2.0, lod.getDistance() / 2.0);
+      warning.accept("performance.animationLod.hysteresis must be >= 0 and below distance; resetting to " + fixed + ".");
+      lod.setHysteresis(fixed);
+      save = true;
+    }
+
     for (final Map.Entry<String, Settings.NameTag> entry : settings.getNameTags().entrySet()) {
       final Settings.NameTag nameTag = entry.getValue();
       boolean entryFixed = false;

@@ -25,7 +25,7 @@ public class Settings {
             "1 = flat NameTag, 2 = displayGroups with string lines, 3 = displayGroups with structured lines,",
             "4 = unified Background (no type: discriminator) + sectioned settings,",
             "5 = throughWallMode, 6 = glowAnimations + per-row glow,",
-            "7 = distance refresh culling (current)."
+            "7 = distance refresh culling, 8 = animation level of detail (current)."
     })
     private int configVersion = SettingsConfigVersion.CURRENT;
 
@@ -281,6 +281,43 @@ public class Settings {
                 "Nearest viewers keep behavior.taskInterval; farther owners still refresh, but less often."
         })
         private DistanceRefreshCulling distanceRefreshCulling = new DistanceRefreshCulling();
+
+        @Comment({
+                "Animation level of detail: beyond a distance, a viewer gets a still copy of an animated nametag,",
+                "so it only receives an update when the still content changes (health, rank, title...)."
+        })
+        private AnimationLod animationLod = new AnimationLod();
+    }
+
+    @Configuration
+    @Getter
+    @Setter
+    @SuppressWarnings({"FieldMayBeFinal", "FieldCanBeLocal"})
+    public static class AnimationLod {
+
+        @Comment({
+                "Send a still nametag to viewers farther than 'distance' blocks from its owner. Near viewers keep the",
+                "full animation. The owner's own view of their nametag always stays animated."
+        })
+        private boolean enabled = false;
+
+        @Comment("Distance in blocks beyond which a viewer gets the still nametag.")
+        private double distance = 16.0;
+
+        @Comment({
+                "Blocks of margin before the animation comes back: a viewer who got the still nametag gets the animation",
+                "again only once closer than distance - hysteresis. Stops a viewer standing at the limit from flipping."
+        })
+        private double hysteresis = 2.0;
+
+        @Comment({
+                "Still equivalent of an animated placeholder, used for far viewers instead of the animated one.",
+                "Written as the placeholder appears in a line; the same placeholder inside another one, in curly",
+                "braces ({shtitres_titre_anime}), is replaced too. The #phase-...# tokens (gradient and rainbow",
+                "phases) are always frozen for far viewers, they need no entry here.",
+                "Example:  \"%shtitres_titre_anime%\": \"%shtitres_titre%\""
+        })
+        private Map<String, String> stillPlaceholders = new LinkedHashMap<>();
     }
 
     @Configuration

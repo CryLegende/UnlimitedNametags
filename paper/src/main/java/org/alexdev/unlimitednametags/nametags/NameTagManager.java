@@ -21,6 +21,7 @@ import org.alexdev.unlimitednametags.UnlimitedNameTags;
 import org.alexdev.unlimitednametags.api.UntNametagDisplay;
 import org.alexdev.unlimitednametags.api.UntNametagDisplayCore;
 import org.alexdev.unlimitednametags.api.UntNametagManagerPaper;
+import org.alexdev.unlimitednametags.config.AnimationLod;
 import org.alexdev.unlimitednametags.config.DisplayAnimation;
 import org.alexdev.unlimitednametags.config.DistanceRefreshCulling;
 import org.alexdev.unlimitednametags.config.GlowOverride;
@@ -82,6 +83,8 @@ public class NameTagManager implements UntNametagManagerPaper {
     private final Map<UUID, Map<Integer, DisplayAnimation>> sessionDisplayAnimations;
     private final Map<UUID, Map<Integer, DisplayAnimation>> persistentDisplayAnimations;
     private final Map<UUID, Long> lastDistanceRefreshTicks;
+    /** Animation LOD: per owner, the viewers who currently get the still nametag (kept for the hysteresis). */
+    private final Map<UUID, Set<UUID>> stillViewersByOwner;
     private final Set<UUID> distanceRefreshCullingBypassed;
     private final Map<UUID, Boolean> shiftSystemBlocked;
     private final List<MyScheduledTask> tasks;
@@ -126,6 +129,7 @@ public class NameTagManager implements UntNametagManagerPaper {
         this.sessionDisplayAnimations = Maps.newConcurrentMap();
         this.persistentDisplayAnimations = Maps.newConcurrentMap();
         this.lastDistanceRefreshTicks = Maps.newConcurrentMap();
+        this.stillViewersByOwner = Maps.newConcurrentMap();
         this.distanceRefreshCullingBypassed = Sets.newConcurrentHashSet();
         this.shiftSystemBlocked = Maps.newConcurrentMap();
         this.loadAll();
@@ -150,6 +154,7 @@ public class NameTagManager implements UntNametagManagerPaper {
         // owner until the counter caught up with them: after a reload, nametags froze as long as the server had run
         // since the previous start. Forgetting them makes every owner refresh on the first sweep, as at boot.
         lastDistanceRefreshTicks.clear();
+        stillViewersByOwner.clear();
 
         final MyScheduledTask displayAnimations = plugin.getTaskScheduler().runTaskTimerAsynchronously(
                 () -> {
@@ -476,6 +481,7 @@ public class NameTagManager implements UntNametagManagerPaper {
         sessionDisplayAnimations.remove(uuid);
         persistentDisplayAnimations.remove(uuid);
         lastDistanceRefreshTicks.remove(uuid);
+        stillViewersByOwner.remove(uuid);
         distanceRefreshCullingBypassed.remove(uuid);
         shiftSystemBlocked.remove(uuid);
     }
@@ -846,7 +852,7 @@ public class NameTagManager implements UntNametagManagerPaper {
         for (int i = 0; i < rowCount; i++) {
             final Settings.DisplayGroup displayGroup = nametag.displayGroups().get(i);
             final PacketNameTag display = createdTags.get(i);
-            futures.add(resolveDisplayRow(player, i, displayGroup, display, List.of(player), "create"));
+            futures.add(resolveDisplayRow(player, i, displayGroup, display, List.of(player), Set.of(), "create"));
         }
 
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenRun(() -> {
@@ -896,6 +902,7 @@ public class NameTagManager implements UntNametagManagerPaper {
         }
 
         final List<CompletableFuture<ResolvedDisplayRow>> futures = new ArrayList<>(nametag.displayGroups().size());
+        final Set<UUID> stillViewers = animationLodStillViewers(player, nametag, playerTags);
         for (int i = 0; i < nametag.displayGroups().size(); i++) {
             final Settings.DisplayGroup displayGroup = nametag.displayGroups().get(i);
             replaceDisplayIfNeeded(player, i, displayGroup);
@@ -918,7 +925,8 @@ public class NameTagManager implements UntNametagManagerPaper {
 
             final List<Player> relationalPlayers = relationalPlayersForRefresh(player, (PacketNameTag) display);
 
-            futures.add(resolveDisplayRow(player, i, displayGroup, (PacketNameTag) display, relationalPlayers, "edit"));
+            futures.add(resolveDisplayRow(player, i, displayGroup, (PacketNameTag) display, relationalPlayers,
+                    stillViewers, "edit"));
         }
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenRun(() -> {
             final List<ResolvedDisplayRow> rows = collectResolvedRows(futures);
@@ -1117,9 +1125,10 @@ public class NameTagManager implements UntNametagManagerPaper {
             @NotNull Settings.DisplayGroup displayGroup,
             @NotNull PacketNameTag display,
             @NotNull List<Player> relationalPlayers,
+            @NotNull Set<UUID> stillViewers,
             @NotNull String action) {
         final List<Player> layoutPlayers = relationalPlayersWithOwner(player, relationalPlayers);
-        return plugin.getPlaceholderManager().applyPlaceholders(player, displayGroup, layoutPlayers)
+        return plugin.getPlaceholderManager().applyPlaceholders(player, displayGroup, layoutPlayers, stillViewers)
                 .thenApply(lines -> new ResolvedDisplayRow(index, displayGroup, display, layoutPlayers, lines, lines.get(player)))
                 .exceptionally(throwable -> {
                     plugin.getLogger().log(java.util.logging.Level.SEVERE,
@@ -1371,6 +1380,57 @@ public class NameTagManager implements UntNametagManagerPaper {
         return count;
     }
 
+    /**
+     * Animation level of detail: the viewers of this owner's nametag who get the still version of it, beyond
+     * {@code performance.animationLod.distance} blocks. The owner is never in the set, so their own view stays animated.
+     * A viewer already in the set only leaves it closer than {@code distance - hysteresis}. Positions are read off the
+     * main thread, as the distance culling and the through-walls pass already do. Nothing is computed when the feature
+     * is off or when no row of this nametag can animate.
+     */
+    @NotNull
+    private Set<UUID> animationLodStillViewers(@NotNull Player owner, @NotNull Settings.NameTag nametag,
+            @NotNull List<PacketNameTag> rows) {
+        final UUID ownerId = owner.getUniqueId();
+        final Settings.AnimationLod lod = plugin.getConfigManager().getSettings().getPerformance().getAnimationLod();
+        if (!lod.isEnabled()
+                || nametag.displayGroups().stream().noneMatch(plugin.getPlaceholderManager()::mayAnimate)) {
+            stillViewersByOwner.remove(ownerId);
+            return Set.of();
+        }
+
+        final Set<UUID> viewerIds = new LinkedHashSet<>();
+        for (final PacketNameTag row : rows) {
+            viewerIds.addAll(row.getViewers());
+        }
+        viewerIds.remove(ownerId);
+        if (viewerIds.isEmpty()) {
+            stillViewersByOwner.remove(ownerId);
+            return Set.of();
+        }
+
+        final Set<UUID> previous = stillViewersByOwner.getOrDefault(ownerId, Set.of());
+        final Set<UUID> still = new HashSet<>();
+        final Location ownerLocation = owner.getLocation();
+        for (final UUID viewerId : viewerIds) {
+            final Player viewer = plugin.getPlayerListener().getPlayer(viewerId);
+            if (viewer == null) {
+                continue;
+            }
+            final double distance = viewer.getWorld().equals(ownerLocation.getWorld())
+                    ? viewer.getLocation().distance(ownerLocation)
+                    : Double.POSITIVE_INFINITY;
+            if (AnimationLod.isStill(previous.contains(viewerId), distance, lod)) {
+                still.add(viewerId);
+            }
+        }
+        if (still.isEmpty()) {
+            stillViewersByOwner.remove(ownerId);
+            return Set.of();
+        }
+        stillViewersByOwner.put(ownerId, still);
+        return still;
+    }
+
     @NotNull
     private List<Player> relationalPlayersForRefresh(@NotNull Player owner, @NotNull PacketNameTag display) {
         final List<Player> fromViewers = display.getViewers().stream()
@@ -1401,6 +1461,7 @@ public class NameTagManager implements UntNametagManagerPaper {
     }
 
     public void removePlayer(@NotNull Player player) {
+        stillViewersByOwner.remove(player.getUniqueId());
         final CopyOnWriteArrayList<PacketNameTag> packetNameTags = nameTags.remove(player.getUniqueId());
         if (packetNameTags != null) {
             for (PacketNameTag packetNameTag : packetNameTags) {
@@ -1923,6 +1984,7 @@ public class NameTagManager implements UntNametagManagerPaper {
         }
 
         final List<CompletableFuture<ResolvedDisplayRow>> futures = new ArrayList<>(nameTag.displayGroups().size());
+        final Set<UUID> stillViewers = animationLodStillViewers(player, nameTag, swapTags);
         for (int i = 0; i < nameTag.displayGroups().size(); i++) {
             final Settings.DisplayGroup displayGroup = nameTag.displayGroups().get(i);
             replaceDisplayIfNeeded(player, i, displayGroup);
@@ -1930,7 +1992,7 @@ public class NameTagManager implements UntNametagManagerPaper {
 
             final List<Player> relationalPlayers = relationalPlayersForRefresh(player, display);
 
-            futures.add(resolveDisplayRow(player, i, displayGroup, display, relationalPlayers, "swap"));
+            futures.add(resolveDisplayRow(player, i, displayGroup, display, relationalPlayers, stillViewers, "swap"));
         }
 
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenRun(() -> {

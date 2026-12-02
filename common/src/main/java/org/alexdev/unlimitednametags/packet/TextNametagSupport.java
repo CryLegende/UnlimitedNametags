@@ -222,6 +222,16 @@ final class TextNametagSupport {
     }
 
     /**
+     * Forgets which text this viewer's entity was last given. Called when the viewer's entity is overwritten with a copy
+     * of the owner's (animated) data, so that {@link #refreshViewerIfCached} sends the viewer's own text again instead
+     * of treating it as already up to date: with the animation level of detail, a far viewer's text is the still
+     * version, which differs from the owner's.
+     */
+    void forgetSentText(@NotNull final UUID viewerId) {
+        relationalCache.remove(viewerId);
+    }
+
+    /**
      * Re-applies cached or forced text when a viewer is (re)attached.
      */
     void refreshViewerIfCached(@NotNull final UUID uuid) {
