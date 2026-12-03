@@ -38,6 +38,20 @@ final class MetadataFlushHelper {
     private MetadataFlushHelper() {
     }
 
+    /**
+     * {@code target.copyFrom(source)} holding the pending-change locks of both. EntityLib's copy reads the source's
+     * pending changes while holding only the target's lock, so a refresh adding or flushing the source's pending changes
+     * at that moment threw ConcurrentModificationException and the nametag was not shown to that viewer. The source lock
+     * is always taken first: UNT only copies an owner's entity into a viewer's entity of the same nametag.
+     */
+    static void copyFrom(@NotNull final Metadata target, @NotNull final Metadata source) {
+        synchronized (pendingMap(source)) {
+            synchronized (pendingMap(target)) {
+                target.copyFrom(source);
+            }
+        }
+    }
+
     static boolean hasPending(@NotNull final Metadata metadata) {
         return !pendingEntries(metadata).isEmpty();
     }

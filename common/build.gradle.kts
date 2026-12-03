@@ -27,6 +27,8 @@ dependencies {
     compileOnly("org.jetbrains:annotations:26.0.2")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.3")
+    // EntityLib's Metadata methods use PacketEvents types: a test that touches Metadata needs them, as the main code does
+    testImplementation(libs.packeteventsSpigot)
 }
 
 tasks.test {

@@ -1039,7 +1039,7 @@ public abstract class PacketNameTag implements AnimationPoseTarget, NametagPasse
         }
         final me.tofaa.entitylib.meta.Metadata metadata = wrapper.getEntityMeta().getMetadata();
         final me.tofaa.entitylib.meta.Metadata ownerMetadata = ownerEntity.getEntityMeta().getMetadata();
-        metadata.copyFrom(ownerMetadata);
+        MetadataFlushHelper.copyFrom(metadata, ownerMetadata);
         applyViewerOwnerMetadata(wrapper, ownerEntity);
         metadata.setNotifyAboutChanges(false);
     }
